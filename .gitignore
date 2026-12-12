@@ -1,0 +1,10 @@
+.idea/
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
+# study history and the session key are made by the app on first run
+data/wrong_answers.csv
+data/quiz_scores.csv
+data/test_scores/
+data/.secret_key
