@@ -1,14 +1,31 @@
 import os
 import csv
-from flask import Flask, render_template, request, session, redirect, url_for
+from flask import Flask, render_template, request, session, redirect, url_for, abort
 from quiz_logic import QuizLogic
 from score_manager import start_quiz, end_quiz
 from wrong_answer_manager import WrongAnswerManager
 
 app = Flask(__name__)
-app.secret_key = "jlptprep-secret-key-change-in-production"
 
 DATA_FOLDER = "data"
+
+
+def _load_secret_key():
+    """Secret key for sessions: JLPTPREP_SECRET_KEY if set, otherwise a random key
+    that is made once and saved in data/.secret_key (not in git)."""
+    env_key = os.environ.get("JLPTPREP_SECRET_KEY")
+    if env_key:
+        return env_key
+    os.makedirs(DATA_FOLDER, exist_ok=True)
+    key_file = os.path.join(DATA_FOLDER, ".secret_key")
+    if not os.path.exists(key_file):
+        with open(key_file, "w") as f:
+            f.write(os.urandom(32).hex())
+    with open(key_file) as f:
+        return f.read().strip()
+
+
+app.secret_key = _load_secret_key()
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
@@ -18,6 +35,14 @@ def get_quiz_files():
         os.makedirs(DATA_FOLDER)
     return sorted([f for f in os.listdir(DATA_FOLDER) if f.endswith(".csv")
                    and f not in ("wrong_answers.csv", "quiz_scores.csv")])
+
+
+def quiz_path(filename):
+    """Path to a quiz CSV. Only files that are really in data/ are allowed,
+    so a made-up name like ../app.py gives a 404 instead of being opened."""
+    if filename not in get_quiz_files():
+        abort(404)
+    return os.path.join(DATA_FOLDER, filename)
 
 
 def get_unique_units(filepath):
@@ -73,7 +98,7 @@ def index():
 
 @app.route("/units/<filename>")
 def units(filename):
-    filepath = os.path.join(DATA_FOLDER, filename)
+    filepath = quiz_path(filename)
     unit_list = get_unique_units(filepath)
     if len(unit_list) <= 1:
         return redirect(url_for("chapters", filename=filename, units=""))
@@ -84,7 +109,7 @@ def units(filename):
 @app.route("/chapters/<filename>")
 def chapters(filename):
     selected_units = request.args.getlist("units")
-    filepath = os.path.join(DATA_FOLDER, filename)
+    filepath = quiz_path(filename)
     chapter_list = get_unique_chapters(filepath, selected_units)
     display_name = filename.replace(".csv", "").replace("_", " ").title()
     return render_template("chapters.html", filename=filename,
@@ -96,7 +121,7 @@ def chapters(filename):
 def setup(filename):
     selected_units = request.args.getlist("units")
     selected_chapters = request.args.getlist("chapters")
-    filepath = os.path.join(DATA_FOLDER, filename)
+    filepath = quiz_path(filename)
     total = count_questions(filepath, selected_units, selected_chapters)
     display_name = filename.replace(".csv", "").replace("_", " ").title()
     return render_template("setup.html", filename=filename,
@@ -109,9 +134,12 @@ def quiz_start():
     filename = request.form.get("filename")
     selected_units = request.form.getlist("units")
     selected_chapters = request.form.getlist("chapters")
-    limit = int(request.form.get("limit", 10))
+    try:
+        limit = max(1, int(request.form.get("limit", 10)))
+    except ValueError:
+        limit = 10
 
-    filepath = os.path.join(DATA_FOLDER, filename)
+    filepath = quiz_path(filename)
     logic = QuizLogic(filepath, selected_units=selected_units,
                       selected_chapters=selected_chapters, limit=limit)
 
@@ -203,4 +231,4 @@ def results():
 application = app
 
 if __name__ == "__main__":
-    app.run(debug=True, port=8081)
+    app.run(debug=os.environ.get("FLASK_DEBUG") == "1", port=8081)
